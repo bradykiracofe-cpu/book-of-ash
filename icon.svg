@@ -1,0 +1,79 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="58%" r="70%">
+      <stop offset="0" stop-color="#3a2417"/>
+      <stop offset=".45" stop-color="#1c130e"/>
+      <stop offset="1" stop-color="#0b0908"/>
+    </radialGradient>
+    <radialGradient id="glow" cx="50%" cy="60%" r="38%">
+      <stop offset="0" stop-color="#ff9a3c" stop-opacity=".55"/>
+      <stop offset="1" stop-color="#ff9a3c" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="flame" x1="0" y1="1" x2="0" y2="0">
+      <stop offset="0" stop-color="#e0532a"/>
+      <stop offset=".55" stop-color="#f08a34"/>
+      <stop offset="1" stop-color="#ffd27a"/>
+    </linearGradient>
+    <linearGradient id="core" x1="0" y1="1" x2="0" y2="0">
+      <stop offset="0" stop-color="#ffb347"/>
+      <stop offset="1" stop-color="#fff1c4"/>
+    </linearGradient>
+    <linearGradient id="pageL" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#b9a787"/>
+      <stop offset="1" stop-color="#e9dcc1"/>
+    </linearGradient>
+    <linearGradient id="pageR" x1="1" y1="0" x2="0" y2="0">
+      <stop offset="0" stop-color="#b9a787"/>
+      <stop offset="1" stop-color="#e9dcc1"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" fill="url(#bg)"/>
+  <circle cx="256" cy="300" r="200" fill="url(#glow)"/>
+
+  <!-- cover -->
+  <path d="M70 352 L256 392 L442 352 L442 372 L256 414 L70 372 Z" fill="#5a2e1c"/>
+  <!-- pages -->
+  <path d="M84 338 C150 318 210 326 256 356 L256 392 C210 364 150 356 84 372 Z" fill="#8f7d60"/>
+  <path d="M428 338 C362 318 302 326 256 356 L256 392 C302 364 362 356 428 372 Z" fill="#8f7d60"/>
+  <path d="M84 326 C150 300 212 306 256 340 L256 380 C210 350 150 344 84 360 Z" fill="url(#pageL)"/>
+  <path d="M428 326 C362 300 300 306 256 340 L256 380 C302 350 362 344 428 360 Z" fill="url(#pageR)"/>
+  <!-- charred page edges -->
+  <path d="M84 326 C150 300 212 306 256 340 L256 348 C210 318 150 312 92 334 Z" fill="#3b2a1f" opacity=".55"/>
+  <path d="M428 326 C362 300 300 306 256 340 L256 348 C302 318 362 312 420 334 Z" fill="#3b2a1f" opacity=".55"/>
+  <!-- text lines -->
+  <g stroke="#8a7658" stroke-width="5" stroke-linecap="round" opacity=".55" fill="none">
+    <path d="M118 342 C160 330 196 334 228 350"/>
+    <path d="M122 356 C162 345 198 349 226 362"/>
+    <path d="M394 342 C352 330 316 334 284 350"/>
+    <path d="M390 356 C350 345 314 349 286 362"/>
+  </g>
+  <path d="M256 340 L256 392" stroke="#6b5a44" stroke-width="4"/>
+
+  <!-- flame -->
+  <path d="M256 344
+           C204 322 188 270 214 226
+           C226 204 230 184 222 160
+           C258 180 266 214 258 240
+           C280 222 286 196 282 168
+           C326 206 336 268 304 312
+           C292 330 276 340 256 344 Z" fill="url(#flame)"/>
+  <path d="M256 340
+           C230 328 222 300 236 276
+           C244 262 244 250 240 238
+           C262 252 266 270 262 286
+           C276 276 280 262 278 248
+           C298 272 300 306 284 324
+           C276 334 266 338 256 340 Z" fill="url(#core)"/>
+
+  <!-- ash and embers -->
+  <g fill="#ffb35a">
+    <circle cx="186" cy="150" r="5"/>
+    <circle cx="332" cy="128" r="4"/>
+    <circle cx="300" cy="96" r="3"/>
+  </g>
+  <g fill="#cfc6b8" opacity=".7">
+    <rect x="352" y="168" width="10" height="7" rx="2" transform="rotate(25 357 171)"/>
+    <rect x="150" y="206" width="9" height="6" rx="2" transform="rotate(-30 154 209)"/>
+    <rect x="232" y="104" width="8" height="6" rx="2" transform="rotate(15 236 107)"/>
+  </g>
+</svg>
