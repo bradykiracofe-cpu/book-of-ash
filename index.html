@@ -188,7 +188,7 @@ const CHARS={
  archer:{wpn:['bow','crossbow'],arm:['medium','light'],name:'Grave Archer',row:'back',melee:false,hp:90,atk:20,def:15,spd:110,crit:8,who:'Cold and detached',skills:[
   {id:'shoot',name:'Shoot',lvl:1,cost:100,tgt:'foe',d:'A black-fletched arrow.',run:(u,t)=>hit(u,t,1)},
   {id:'mark',name:'Mark',lvl:1,cost:70,tgt:'foe',d:'Light. 85% and Marked (+25% damage taken).',run:(u,t)=>{hit(u,t,.85);addTag(t,'Marked',1,3)}},
-  {id:'snare',name:'Snare',lvl:2,cost:70,tgt:'none',d:'Light. Set a trap: the next enemy to act is thrown back.',run:()=>{C.traps++;log('A snare is set.')}},
+  {id:'snare',name:'Snare',lvl:2,cost:70,tgt:'none',d:'Light. Set a trap: the next enemy to act is thrown back.',run:(u)=>{if(C.traps>=2){log('Two snares are already set. There is no room for another.');return}C.traps++;log('A snare is set.')}},
   {id:'pin',name:'Pinning Shot',lvl:3,cost:100,tgt:'foe',d:'110%. Pushes back a target that is Marked, Slowed or Rooted (Rooted ones take +30% instead).',run:(u,t)=>{const r=has(t,'Rooted');hit(u,t,r?1.4:1.1);if((has(t,'Marked')||has(t,'Slowed'))&&!dead(t)&&!r){t.t+=50;log(`${t.name} is pinned back.`)}}},
   {id:'bone',name:'Bone Arrow',lvl:4,cost:100,tgt:'foe',d:'+25% for each enemy fallen this fight.',run:(u,t)=>hit(u,t,1+.25*C.fallen)},
   {id:'kill',name:'Killshot',lvl:5,cost:150,tgt:'foe',d:'Heavy. 300% crit on Marked, ignores Defense.',run:(u,t)=>has(t,'Marked')?hit(u,t,3,{crit:1,pierce:1}):hit(u,t,1.5)}]},
@@ -260,7 +260,7 @@ const SKX={
  barbed:{name:'Barbed Wire',type:'P',d:'Your snares apply 1 Bleeding per rank.'},
  keg:{name:'Powder Keg',cost:100,tgt:'none',d:'Place a keg on the timeline. It explodes a little later, hitting every enemy for 80%.',run:u=>{C.kegs=C.kegs||[];C.kegs.push({t:C.clock+90,src:u.id,m:.8*(C.boost||1)});log('A powder keg is set, fuse hissing.')}},
  deathsdue:{name:'Death’s Due',type:'P',d:'Each enemy that dies gives the Archer +2 Attack per rank for the rest of the fight.'},
- haunt:{name:'Haunt',cost:100,tgt:'none',d:'Needs a fallen enemy this fight. A spirit fights with you: an extra 60% hit after each of your next 2 turns.',run:u=>{if(!C.fallen){log('There are no dead here to call.');return}u.haunt=2;log('A drowned shape rises to fight beside the Grave Archer.')}},
+ haunt:{name:'Haunt',cost:100,tgt:'none',d:'Needs a fallen enemy this fight. A spirit fights with you: an extra 60% hit after each of your next 2 turns.',run:u=>{if(!C.fallen){log('There are no dead here to call.');return}u.haunt=1+Math.max(1,rank(u,'haunt'));log('A drowned shape rises to fight beside the Grave Archer.')}},
  painholy:{name:'Pain Made Holy',type:'P',d:'+1.5% damage per rank for every 10% HP you are missing.'},
  atone:{name:'Atonement',cost:100,tgt:'foe',d:'Deals the HP you’ve lost this fight (up to 3× your Attack), ignoring Defense.',run:(u,t)=>{const lost=(C.lost||{})[u.id]||0,d=Math.max(1,Math.round(Math.min(lost,stat(u,'atk')*3)*(C.boost||1)));hurt(t,d,'is struck by atonement')}},
  sting:{name:'Righteous Sting',type:'P',d:'Condemned enemies take back 15% more of the damage they deal, per rank.'},
@@ -306,6 +306,15 @@ const canSpend=c=>!c.dead&&ptsLeft(c)>0&&TREE[c.id].some((br,bi)=>br[1].some((x,
 const anyPts=()=>ORDER.some(id=>canSpend(S.chars[id]));
 
 const RES={warden:'sta',priest:'mana',cutthroat:'sta',ashwitch:'mana',archer:'sta',penitent:'sta'};
+const CTRLTAGS=['Stunned','Staggered','Rooted','Silenced','Taunted','Slowed','Misplaced'];
+const RK={};
+function rkind(cid,id){if(RK[id])return RK[id];const d=skillDef(cid,id);const src=d&&d.run?d.run.toString():'';const pw=/\bhit\(|\bheal\(|C\.boost|\bhurt\(|C\.kegs/.test(src);const tg=[...src.matchAll(/addTag\([^,]+,'(\w+)'/g)].map(m=>m[1]).filter((t,i,a)=>a.indexOf(t)===i&&!CTRLTAGS.includes(t));return RK[id]={pw,tg,util:!pw}}
+const isUtil=(u,id)=>rkind(u.id,id).util;
+const rcOf=(u,id)=>{const b=RC[id]||0;if(!b||!isUtil(u,id))return b;return Math.round(b*(1-.15*(Math.max(1,rank(u,id))-1)))};
+function rankNote(cid,id,r){const k=rkind(cid,id),rn=resName(S.chars[cid]),sp={snare:' (At most two snares can be set at once.)',haunt:' Each rank adds one more spirit strike.'}[id]||'';
+ const parts=[];if(k.pw)parts.push('+10% power each');if(k.util)parts.push(`−15% ${rn} cost and 10% lighter each`);if(k.tg.length)parts.push(`rank 3: ${k.tg.join(', ')} ${k.tg.length>1?'last':'lasts'} 1 turn longer`);
+ const now=r>1?(k.pw?` <span class="dim">(now: +${10*(r-1)}% power)</span>`:` <span class="dim">(now: −${15*(r-1)}% cost, ${10*(r-1)}% lighter)</span>`):'';
+ return 'Ranks: '+parts.join('; ')+'.'+sp+now}
 const RC={bastion:40,worldbreak:50,lastbul:30,miracle:60,finalrite:0,absolve:40,sentence:35,exsang:40,thousand:45,conflag:50,doom:45,rewrite:45,killshot:45,kground:45,army:50,martyrdom:0,fjudge:40,requiem:40,shatter:25,vow:25,transfuse:20,vanish:20,frailty:20,margin:15,keg:30,haunt:25,atone:30,strike:0,wall:15,crush:30,guard:20,chal:25,quake:45,smite:0,mend:20,calm:20,offer:15,prayer:40,cleanse:25,slash:0,gash:20,stab:25,step:15,exec:35,rend:30,bolt:0,ignite:20,wither:20,storm:40,read:30,conf:45,shoot:0,mark:15,snare:25,pin:25,bone:30,kill:45,flail:0,condemn:15,scourge:20,chant:30,verdict:35,haste:25};
 const isMana=u=>RES[u.id]==='mana';
 const maxRes=u=>isMana(u)?60+8*u.lvl:100;
@@ -497,7 +506,7 @@ function addTag(u,k,n,d,src){
  if(C&&C.cur&&C.cur.side==='party'&&C.cur!==u){const q=C.cur;if(k==='Bleeding')d+=rank(q,'deepcuts');if(k==='Withered'||k==='Frail')d+=rank(q,'lingering');if(k==='Marked')d+=rank(q,'keeneye')}
  if(C&&C.cur&&C.cur.side==='party'&&k==='Empowered')d+=rank(C.cur,'cadence');
  if(C&&C.cur&&C.cur.side==='party'&&u.side==='foe')C.lastTag=k;
- if(C&&C.skr>1&&C.cur&&C.cur.side==='party')d+=C.skr-1;
+ if(C&&C.skr>=3&&C.cur&&C.cur.side==='party'&&!CTRLTAGS.includes(k))d+=1;
  if(C&&C.cur===u)d+=1;
  if(u.boss&&(k==='Stunned'))d=Math.max(1,Math.ceil(d/2));
  const cur=u.tags[k];
@@ -1190,7 +1199,7 @@ function evDone(){
 /* ---------- player actions ---------- */
 function curSkills(u){const out=[CHARS[u.id].skills[0]];if(has(u,'Silenced'))return out;const sealed=(C&&C.sealed&&C.sealed[u.id])?C.sealed[u.id].id:null;for(const br of TREE[u.id])for(const id of br[1].slice(0,5)){if(typeof id!=='string'||!rank(u,id)||id===sealed)continue;if(CAPS.includes(id)&&C&&((C.capUsed||{})[u.id+id]||(id==='miracle'&&S.flags.miracle)))continue;const d=skillDef(u.id,id);if(d.run)out.push(Object.assign({id},d))}return out}
 function chooseSkill(i){
- if(!C||!C.await)return;const u=C.cur,sk=curSkills(u)[i];if(!sk||(RC[sk.id]||0)>resOf(u))return;
+ if(!C||!C.await)return;const u=C.cur,sk=curSkills(u)[i];if(!sk||rcOf(u,sk.id)>resOf(u))return;
  if(sk.tgt==='none'){doSkill(u,sk,null);return}
  C.sel={kind:'skill',i};render();
 }
@@ -1213,9 +1222,9 @@ function target(id){
 }
 function doSkill(u,sk,t){
  C.await=false;C.sel=null;C.banner=null;const basic=curSkills(u)[0]===sk,w=wk(u);
- spend(u,RC[sk.id]||0);if(!RC[sk.id])gain(u,isMana(u)?8:10);
- log(`The ${u.name}: ${sk.name}.`);let cost=sk.cost;if(CAPS.includes(sk.id)){C.capUsed=C.capUsed||{};C.capUsed[u.id+sk.id]=1}if(!basic){C.lastSkill={cid:u.id,id:sk.id,name:sk.name};if(C.echo&&C.echo.id===sk.id)C.echo.rep++;else C.echo={id:sk.id,name:sk.name,cid:u.id,rep:0};C.echo.cid=u.id}
- C.boost=((w==='grimoire'&&sk.id==='read')?1.2:1)*(basic?1:1+.15*(rank(u,sk.id)-1));if(u.margin&&sk.id!=='margin'&&!basic){C.boost*=2;delete u.margin}C.skr=basic?1:Math.max(1,rank(u,sk.id));
+ spend(u,rcOf(u,sk.id));if(!RC[sk.id])gain(u,isMana(u)?8:10);
+ log(`The ${u.name}: ${sk.name}.`);let cost=sk.cost;if(!basic&&isUtil(u,sk.id))cost=Math.round(cost*(1-.1*(Math.max(1,rank(u,sk.id))-1)));if(CAPS.includes(sk.id)){C.capUsed=C.capUsed||{};C.capUsed[u.id+sk.id]=1}if(!basic){C.lastSkill={cid:u.id,id:sk.id,name:sk.name};if(C.echo&&C.echo.id===sk.id)C.echo.rep++;else C.echo={id:sk.id,name:sk.name,cid:u.id,rep:0};C.echo.cid=u.id}
+ C.boost=((w==='grimoire'&&sk.id==='read')?1.2:1)*(basic?1:1+.10*(rank(u,sk.id)-1));if(u.margin&&sk.id!=='margin'&&!basic){C.boost*=2;delete u.margin}C.skr=basic?1:Math.max(1,rank(u,sk.id));
  if(basic&&w==='crossbow'){hit(u,t,1.5);cost=140}else sk.run(u,t);
  C.boost=1;C.skr=1;
  if(basic&&w==='dagger')cost=70;
@@ -1355,7 +1364,7 @@ function vCombat(){
     S.items.incense?`<button class="it hv" onclick="G.item('incense')"><span class="tip">${ITEMINFO.incense}</span><b>Incense ×${S.items.incense}</b><span>−15 Dread, no target</span></button>`:'',
     hasPage('tolling')&&!C.pageUsed?`<button class="it pg" onclick="G.page()"><b>Page of the Tolling</b><span>Free, once per fight</span></button>`:'',
     hasPage('erasure')&&!C.eraseUsed?`<button class="it pg" onclick="G.erase()"><b>Page of Erasure</b><span>Erase the next enemy action. Free, once per fight</span></button>`:''].join('');
-   panel=`<div class="panel"><h3>${esc(u.name)}’s turn <span class="small dim">· ${resOf(u)} / ${maxRes(u)} ${resName(u)}</span></h3><p class="small" style="color:var(--teal);margin:0 0 8px">${prompt}${sel.kind!=='skill'||sel.i!==0?` <button onclick="G.unsel()" class="mini">Back to ${sks[0].name}</button>`:''}</p><div class="grid2">${sks.map((s,i)=>{const rc=RC[s.id]||0;return `<button class="sk ${sel.kind==='skill'&&sel.i===i?'sel':''}" onclick="G.skill(${i})" ${rc>resOf(u)?'disabled':''}><b>${s.name} <span class="small dim">${i===0?'default · ':''}${s.cost<100?'light · ':s.cost>100?'heavy · ':''}${rc?rc+' '+resName(u):'free, +'+(isMana(u)?8:10)+' '+resName(u)}</span></b><span>${s.d}</span></button>`}).join('')}</div>${its?`<div class="itembox"><div class="rowlab">Items · a light action</div><div class="items">${its}</div></div>`:''}</div>`;
+   panel=`<div class="panel"><h3>${esc(u.name)}’s turn <span class="small dim">· ${resOf(u)} / ${maxRes(u)} ${resName(u)}</span></h3><p class="small" style="color:var(--teal);margin:0 0 8px">${prompt}${sel.kind!=='skill'||sel.i!==0?` <button onclick="G.unsel()" class="mini">Back to ${sks[0].name}</button>`:''}</p><div class="grid2">${sks.map((s,i)=>{const rc=rcOf(u,s.id);return `<button class="sk ${sel.kind==='skill'&&sel.i===i?'sel':''}" onclick="G.skill(${i})" ${rc>resOf(u)?'disabled':''}><b>${s.name} <span class="small dim">${i===0?'default · ':''}${s.cost<100?'light · ':s.cost>100?'heavy · ':''}${rc?rc+' '+resName(u):'free, +'+(isMana(u)?8:10)+' '+resName(u)}</span></b><span>${s.d}</span></button>`}).join('')}</div>${its?`<div class="itembox"><div class="rowlab">Items · a light action</div><div class="items">${its}</div></div>`:''}</div>`;
  }else panel=`<div class="panel"><p class="dim">${C.cur?esc(C.cur.name)+' acts...':'...'}</p></div>`;
  return topBar(C.opt.boss?CHD[S.ch||1].bossTitle:`${CHD[S.ch||1].name} \u00B7 Floor ${S.floor}`)+(C.banner?`<div class="banner"><h2>${esc(C.banner.t)}</h2><p>${esc(C.banner.x)}</p></div>`:'')+bossBar()+`<div class="panel bf"><div class="field">
   <div class="side">${fb.length?`<div class="rowlab">Enemy back row</div><div class="cards">${fb.map(unitCard).join('')}</div>`:''}<div class="rowlab">Enemy front row</div><div class="cards">${ff.map(unitCard).join('')}</div></div>
@@ -1387,7 +1396,7 @@ function vParty(){
   if(typeof x!=='string')return `<div class="sn lock"><div class="top"><b>${x[0]}</b><span>Tier ${ti+1}</span></div><div class="d">${x[1]}</div><div class="req">Capstone: not learnable yet</div></div>`;
   const d=skillDef(id,x),r=rank(c,x),ok=canLearn(c,bi,ti);
   const req=ti===0?'':spentIn(c,br)<TIERREQ[ti]?`Needs ${TIERREQ[ti]} points in ${br[0]}`:!tierOpen(ti)?`Unlocks in Chapter ${ti}`:'';
-  return `<div class="sn ${r?'on':''}"><div class="top"><b>${d.name}</b><span>${ti===4?'Capstone · once per fight':d.type==='P'?'Passive':'Active'+(RC[x]?' · '+RC[x]+' '+resName(c):'')} · ${r}/${ti===4?1:3}</span></div><div class="d">${d.d}${d.type!=='P'&&r>1?` <span class="dim">(rank ${r}: +${(r-1)*15}% power, effects last ${r-1} more turn${r>2?'s':''})</span>`:''}</div>${req&&!r?`<div class="req">${req}</div>`:''}<button class="mini" onclick="G.learn('${id}','${x}')" ${ok?'':'disabled'} aria-label="Learn ${d.name}">${r?'Rank up':'Learn'}</button></div>`}).join('')}</div>`).join('');
+  return `<div class="sn ${r?'on':''}"><div class="top"><b>${d.name}</b><span>${ti===4?'Capstone · once per fight':d.type==='P'?'Passive':'Active'+(RC[x]?' · '+RC[x]+' '+resName(c):'')} · ${r}/${ti===4?1:3}</span></div><div class="d">${d.d}${d.type!=='P'&&ti<4?`<div class="small" style="margin-top:4px;color:var(--teal)">${rankNote(c.id,x,r)}</div>`:''}</div>${req&&!r?`<div class="req">${req}</div>`:''}<button class="mini" onclick="G.learn('${id}','${x}')" ${ok?'':'disabled'} aria-label="Learn ${d.name}">${r?'Rank up':'Learn'}</button></div>`}).join('')}</div>`).join('');
  return topBar('Party and bag')+`<div class="panel tight"><div class="ctabs">${tabs}</div></div>
  <div class="panel tight"><div class="phead"><h3>${b.name} <span class="small dim">Lv ${c.lvl} · ${c.xp}/${need(c.lvl)} XP</span></h3><span class="small dim">${b.row==='front'?'Front':'Back'} row · ${b.wpn.map(k=>WK[k].n).join('/')} · ${b.arm.join('/')} armor</span></div>
   <p class="small" style="margin:2px 0 8px">${c.fallen?'Fallen':`${c.hp}/${maxHp(c)} HP`} · Atk ${Math.round(stat(c,'atk'))} · Def ${Math.round(stat(c,'def'))} · Spd ${stat(c,'spd')} · Crit ${stat(c,'crit')}% · ${isMana(c)?`${resOf(c)}/${maxRes(c)} Mana`:'100 Stamina'}</p>
