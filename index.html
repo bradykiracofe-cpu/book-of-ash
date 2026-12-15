@@ -499,6 +499,7 @@ function addTag(u,k,n,d,src){
  if(!u||dead(u))return;
  if(u.imm&&u.imm.includes(k)){log(`${cap(u.name)} is immune to ${k}.`);return}
  if(u.side==='party'&&(k==='Slowed'||k==='Rooted')&&rank(u,'unmoving'))return;
+ if(k==='Misplaced'&&u.side==='party'&&S.flags&&S.flags.named){log(`The ${u.name} remembers where their name is written, and stays put.`);return}
  if(k==='Misplaced'&&hasU(u,'locket')){log(`The ${u.name}\u2019s locket keeps them where they stand.`);return}
  if(k==='Silenced'&&hasU(u,'specs')){log(`The ${u.name}\u2019s spectacles keep their words safe.`);return}
  if(isWeak(u,k)){d+=1;if(k==='Bleeding'||k==='Burning')n+=1}
@@ -590,12 +591,13 @@ function unwrite(){
 function writeEnd(){
  C.endLines=(C.endLines||0)+1;addDread(3);
  if(C.endLines<4){log(`The Manuscript writes another line of your ending. (${C.endLines}/4, +3 Dread)`);return}
- C.endLines=0;banner('The End','The Manuscript writes the last line of your story. For a moment, it is true.');
+ C.endLines=0;if(C.noteSave){C.noteSave=false;banner('The End','The Manuscript writes your ending. You remember the note: don\u2019t trust the ending. It doesn\u2019t take.');return}banner('The End','The Manuscript writes the last line of your story. For a moment, it is true.');
  partyAlive().forEach(p=>hurt(p,Math.max(1,Math.round(maxHp(p)*.25)),'is written out'));addDread(10);
 }
 function remember(){C.party.filter(p=>p.forgotten).forEach(p=>{p.forgotten=false;p.fallen=false;p.hp=Math.max(1,Math.round(maxHp(p)*.3));p.tags={};p.t=C.clock+30;log(`The ${p.name} is remembered.`)})}
 function harvest(){
  const k=C.foes.find(f=>f.key==='keeper'&&f.hp>0);if(!k)return;
+ if(C.harvestSkip){C.harvestSkip=0;log('The Harvest reaches for the grave you left alone, and comes back empty.');return}
  const p=C.party.find(x=>x.fallen&&!x.grafted);
  if(p){p.grafted=true;const g={key:'graftp',side:'foe',name:'Grafted '+p.name,maxhp:Math.round(maxHp(p)*.5),atk:stat(p,'atk'),def:stat(p,'def'),spd:stat(p,'spd'),crit:5,row:'front',xp:0,coin:0,acts:[['claw',1]],id:'f'+C.nid++,tags:{},t:C.clock+40,weak:['Burning'],imm:[],ref:p.id};g.hp=g.maxhp;pickIntent(g);C.foes.push(g);banner('The Harvest',`The Keeper grafts the fallen ${p.name} into a tree. Destroy it to cut them free.`);return}
  const dq=(C.deadFoes||[]);
@@ -695,6 +697,10 @@ function fight(foeKeys,opt={}){
  else if(opt.flooded||S.flags.nextSlow){party.forEach(p=>addTag(p,'Slowed',1,2));log(opt.flooded?'The room is flooded. The party wades in, Slowed.':'The party is Slowed.');S.flags.nextSlow=false}
  if(S.flags.nextSlow){party.forEach(p=>addTag(p,'Slowed',1,2));S.flags.nextSlow=false}
  if(S.flags.slowFoes){C.foes.forEach(f=>{if(!f.isBell)addTag(f,'Slowed',1,2)});S.flags.slowFoes=false}
+ if(S.flags.trapBleed){party.forEach(p=>addTag(p,'Bleeding',1,3));S.flags.trapBleed=false}
+ if(S.flags.silenceOne){const c=party.find(p=>p.id===S.flags.silenceOne);if(c)addTag(c,'Silenced',1,1);S.flags.silenceOne=null}
+ if(S.flags.misplaceNext){party.forEach(p=>addTag(p,'Misplaced',1,2));S.flags.misplaceNext=false}
+ applyStory(opt);
  if(S.flags.huskBurn)C.foes.filter(f=>f.key==='husk').forEach(f=>addTag(f,'Burning',2,3));
  if(S.flags.witherAll){C.foes.forEach(f=>{if(!f.isBell)addTag(f,'Withered',1,3)});log('The grafter\u2019s notes told the Ashwitch where to cut. The enemies are Withered.');S.flags.witherAll=false}
  if(S.flags.wardenFortNext){const w=party.find(p=>p.id==='warden');if(w)addTag(w,'Fortified',1,3);S.flags.wardenFortNext=false}
@@ -947,7 +953,7 @@ function arrive(r){
   case 'treasure':openChest(r);break;
   case 'secret':openChest(r);S.msg='A hidden room behind rotten panelling. '+S.msg;break;
   case 'event':return startEvent(r);
-  case 'trap':r.done=true;if(S.active.includes('archer')&&!S.chars.archer.fallen)S.msg='The Grave Archer stops you and points: a tripwire, rusted and hungry. You step over it.';else{S.active.forEach(id=>{const c=S.chars[id];if(!c.fallen)c.hp=Math.max(1,c.hp-Math.round(maxHp(c)*.1))});addDread(5);S.msg='A floor gives way into black water. Everyone is hurt climbing out. (−10% HP, +5 Dread)'}break;
+  case 'trap':r.done=true;springTrap();break;
   case 'shrine':S.msg=CHD[S.ch].shrine;break;
   case 'camp':S.msg=CHD[S.ch].camp;break;
   case 'stairs':S.msg=S.floor>=3?CHD[S.ch].stairs3:'The way leads further down.';break;
@@ -955,17 +961,47 @@ function arrive(r){
  }
  save();render();
 }
+function applyStory(opt){
+ const st=S.story||{};if(!opt.boss)return;
+ const say=(t,x)=>{log(x,'big');C.storyBan=C.storyBan||[];C.storyBan.push([t,x])};
+ if(opt.boss===1&&st.leftSurvivor){const f=makeFoe('villager',EF());f.name='The Survivor You Left';f.maxhp=Math.round(f.maxhp*1.6);f.hp=f.maxhp;f.atk*=1.2;f.t=C.clock+20;pickIntent(f);C.foes.push(f);say('The one on the roof','The survivor you left on the roof is in the water now, and it remembers your faces.')}
+ if(opt.boss===2&&st.crowsFed){const k=C.foes.find(f=>f.key==='keeper');if(k){addTag(k,'Marked',1,3);addTag(k,'Slowed',1,2)}say('The crows remember','The crows you fed come down on the Keeper in a black storm. (The Keeper is Marked and Slowed)')}
+ if(opt.boss===2&&st.graveLeft){C.harvestSkip=1;say('One grave stays closed','Whoever you left buried under the flowers doesn’t answer the harvest. (The Harvest’s first turn does nothing)')}
+ if(opt.boss===3&&st.quiet){const c=C.foes.find(f=>f.key==='catalogue');if(c)c.t+=150;say('You were never heard','You walked so quietly through the stacks that the Catalogue still hasn’t noticed you. (It acts much later)')}
+ if(opt.boss===3&&st.tookOriginal){const a=C.foes.find(f=>f.key==='archivist');if(a)a.atk*=1.15;say('He knows what you took','The Archivist looks straight at the pack where you put the original. (He hits 15% harder)')}
+ if(opt.boss===4&&st.watched){S.dread=Math.max(0,S.dread-10);say('A family at supper','You remember the family in the lit window. The Blank cannot take that from you. (−10 Dread)')}
+ if(opt.boss===4&&st.closedRegister){C.lines=1;say('No one wrote you down','You closed the register without reading it. The Unwriting has already started on you. (It starts with one line written)')}
+ if(opt.boss===5&&st.keptNote){C.noteSave=true;say('Don’t trust the ending','The note in your pocket is warm. When the Manuscript writes your ending, you won’t believe it. (The first The End is ignored)')}
+ if(C.storyBan&&C.storyBan.length){const b=C.storyBan[C.storyBan.length-1];setTimeout(()=>{if(C)banner(b[0],b[1])},0)}
+}
+function springTrap(){
+ const ch=S.ch||1,hurtAll=f=>S.active.forEach(id=>{const c=S.chars[id];if(!c.fallen&&!c.dead)c.hp=Math.max(1,c.hp-Math.round(maxHp(c)*f))});
+ const spot={1:'a rotten floorboard over black water',2:'a root snare hidden under the leaves',3:'a shelf leaning too far from the wall',4:'a stretch of street that isn’t there',5:'a sentence written in your own hand'}[ch];
+ if(S.active.includes('archer')&&!S.chars.archer.fallen&&!S.chars.archer.dead){S.msg=`The Grave Archer stops you and points: ${spot}. You go around it.`;return}
+ if(ch===1){hurtAll(.1);addDread(5);S.msg='A floor gives way into black water. Everyone is hurt climbing out. (−10% HP, +5 Dread)'}
+ if(ch===2){hurtAll(.08);S.flags.trapBleed=true;S.msg='Thorned roots snap shut around your ankles. (−8% HP; the party starts the next fight Bleeding)'}
+ if(ch===3){const c=S.chars[pick(S.active.filter(id=>!S.chars[id].fallen&&!S.chars[id].dead))];if(c)c.hp=Math.max(1,c.hp-Math.round(maxHp(c)*.2));addDread(3);S.flags.silenceOne=c&&c.id;S.msg=`A shelf comes down on the ${c?c.name:'party'}. Their ears are still ringing. (They lose 20% HP and start the next fight Silenced; +3 Dread)`}
+ if(ch===4){addDread(8);S.flags.misplaceNext=true;S.msg='You step onto a street that isn’t there, and come out somewhere else, turned around. (+8 Dread; the party starts the next fight Misplaced)'}
+ if(ch===5){hurtAll(.05);addDread(5);S.flags.nextSlow=true;S.msg='You read a line about yourselves, and for a moment it is true: you are tired, and slow. (−5% HP, +5 Dread; the party starts the next fight Slowed)'}
+}
 function openChest(r){
  if(r.locked&&!S.flags.key){S.msg='A locked chest, its lid swollen shut. You need a key.'+(Object.values(S.map.rooms).some(x=>x.key)?' One is somewhere on this floor.':'');return}
  let rank=Math.random()<.3?1:0;if(r.locked){S.flags.key=false;rank=Math.random()<.2?3:2}if(r.type==='secret')rank=Math.random()<.25?3:2;
  const it=(r.type==='secret'&&maybeUnique(.35,'find'))||makeItem(rslot(),rank,EF());S.inv.push(it);const c=R(8,20);S.coin+=c;r.done=true;addMat('scrap',R(2,4));addMat(CHMAT[S.ch||1],r.type==='secret'?3:1);
  S.msg=`${r.locked?'The key turns. ':''}Inside: ${it.name} (${RANK[it.rank]}) and ${c} Coin.`;if(r.key){r.key=false;S.flags.key=true;S.msg+=' Tucked under the lining: a small iron key. (Gained a key)'}
 }
+const SHRINE3={1:'Bleed for a gift (−15% HP)',2:'Bury a coin in the roots (20 Coin)',3:'Read the prayer in the margin (+10 Dread)',4:'Write your names on the wall',5:'Strike out your fear (−15% HP)'};
 function shrine(ch){
  const r=S.map.rooms[S.map.pos];if(r.done)return;r.done=true;
  if(ch===0){addDread(-10);S.msg='You kneel. The weight lifts a little. (−10 Dread)'}
  if(ch===1){S.flags.floorPower=true;S.msg='Strength fills you for the rest of this floor. (Empowered at the start of each fight)'}
- if(ch===2){S.active.forEach(id=>{const c=S.chars[id];if(!c.fallen)c.hp=Math.max(1,c.hp-Math.round(maxHp(c)*.15))});const it=makeItem(rslot(),1,EF());S.inv.push(it);S.msg=`You bleed into the bowl. It gives back ${it.name}. (−15% HP)`}
+ if(ch===2){const c=S.ch||1;
+  if(c===1){S.active.forEach(id=>{const x=S.chars[id];if(!x.fallen)x.hp=Math.max(1,x.hp-Math.round(maxHp(x)*.15))});const it=makeItem(rslot(),1,EF());S.inv.push(it);S.msg=`You bleed into the bowl. It gives back ${it.name}. (−15% HP)`}
+  if(c===2){if(S.coin<20){r.done=false;S.msg='You don’t have 20 Coin to bury.';save();return render()}S.coin-=20;actv().forEach(x=>x.hp=Math.min(maxHp(x),x.hp+Math.round(maxHp(x)*.3)));S.msg='You bury the coin among the roots. Sap rises warm in the bark, and in you. (−20 Coin; party heals 30%)'}
+  if(c===3){addDread(10);const u=giveXp(60+20*S.floor);S.msg=`The prayer in the margin is in a hand you almost recognise. You read it twice. (+10 Dread; party +${60+20*S.floor} XP)`+(u.length?' '+u.join('. ')+'.':'')}
+  if(c===4){S.flags.named=true;S.msg='You each write your name on the wall, big enough to see from anywhere on this floor. (Nobody can be Misplaced for the rest of this floor)'}
+  if(c===5){S.active.forEach(id=>{const x=S.chars[id];if(!x.fallen)x.hp=Math.max(1,x.hp-Math.round(maxHp(x)*.15))});const d=S.dread;S.dread=0;S.msg=`You draw a line through every fear you have written down. It costs something. (−15% HP; Dread ${d} → 0)`}
+ }
  save();render();
 }
 function rest(){
@@ -1018,7 +1054,7 @@ function bossFight(){fight(CHD[S.ch].boss.slice(),{boss:S.ch})}
 /* ---------- events ---------- */
 const EVENTS=[
  {id:'voice',t:'A Voice Behind the Door',x:'A child’s voice comes from behind a locked door. “Let me in. It’s cold.”',c:[
-  ['Open it',null,()=>{addDread(10);S.flags.key=true;return 'The room beyond is empty and flooded. Something cold brushes past you. A small key floats on the water. (+10 Dread, gained a key)'}],
+  ['Open it',null,()=>{addDread(10);S.flags.key=true;const u=giveXp(30);return 'The room beyond is empty and flooded. Something cold brushes past you. A small key floats on the water. (+10 Dread, gained a key)'+' (Party +30 XP)'+(u.length?' '+u.join('. ')+'.':'')}],
   ['Walk away',null,()=>{addDread(3);return 'The voice follows you down the hall for a while, then stops. (+3 Dread)'}],
   ['Answer it','penitent',()=>{addDread(-5);return 'The Penitent says only, “Rest.” The voice goes quiet. (−5 Dread)'}]]},
  {id:'shrine',t:'The Drowned Shrine',x:'A half-sunk statue, its bowl full of coins.',c:[
@@ -1034,12 +1070,12 @@ const EVENTS=[
   ['Cut it out carefully','cutthroat',()=>{const it=makeItem(rslot(),1,EF());S.inv.push(it);return `The Cutthroat works the knife slowly. Nothing wakes. He hands you ${it.name}, and keeps a ring for himself.`}],
   ['Leave them',null,()=>'You leave the nets to the water.']]},
  {id:'sermon',t:'The Last Sermon',x:'A pulpit with an open book. The last page is half-written in fresh ink.',c:[
-  ['Read it',null,()=>{addDread(15);S.coin+=20;return '“...and the bell shall call them home, and the water shall—” The ink is still wet. You find 20 Coin pressed between the pages. (+15 Dread)'}],
+  ['Read it',null,()=>{addDread(15);S.coin+=20;const u=giveXp(40);return '“...and the bell shall call them home, and the water shall—” The ink is still wet. You find 20 Coin pressed between the pages. (+15 Dread)'+' (Party +40 XP)'+(u.length?' '+u.join('. ')+'.':'')}],
   ['Tear it out',null,()=>{addDread(-5);return 'The page tears easily, as if it wanted out. (−5 Dread)'}],
   ['Finish the sentence','ashwitch',()=>{addDread(10);S.chars.ashwitch.bonusAtk+=1;return 'The Ashwitch picks up the pen and finishes it without asking. She won’t say what she wrote. (+10 Dread; Ashwitch +1 Attack, permanently)'}]]},
  {id:'roof',t:'Survivor on the Roof',x:'Someone clings to a roof beam, eyes clouded white.',c:[
   ['Help them down',null,()=>{S.flags.widow=true;return 'They whisper “the margin” and dissolve into water in your arms. (The Chandler in town now gives you a discount)'}],
-  ['Leave them',null,()=>'You keep walking. When you look back, the beam is empty.']]},
+  ['Leave them',null,()=>{S.story=S.story||{};S.story.leftSurvivor=true;return 'You keep walking. When you look back, the beam is empty.'+' You have a feeling this will matter later.'}]]},
  {id:'water',t:'Rising Water',x:'The water in the room starts to rise.',c:[
   ['Run',null,()=>{S.flags.nextSlow=true;return 'You make it out, soaked to the bone. (The party starts the next fight Slowed)'}],
   ['Search anyway',null,()=>{S.active.forEach(id=>{const c=S.chars[id];if(!c.fallen)c.hp=Math.max(1,c.hp-Math.round(maxHp(c)*.12))});const it=makeItem(rslot(),1,EF());S.inv.push(it);return `You come up gasping, holding ${it.name}. (Everyone loses 12% HP)`}],
@@ -1053,8 +1089,8 @@ const actv=()=>S.active.map(i=>S.chars[i]).filter(c=>!c.fallen);
 EVENTS.push(
  {ch:2,id:'grave',t:'The Tended Grave',x:'One grave among hundreds has fresh flowers on it.',c:[
   ['Dig it up',null,()=>{addDread(10);const it=makeItem(rslot(),2,EF());S.inv.push(it);return `Under the flowers, wrapped in oilcloth: ${it.name} (Rare). (+10 Dread)`}],
-  ['Leave it',null,()=>'You leave the flowers where they are.'],
-  ['Stop','cutthroat',()=>{addDread(-10);S.chars.cutthroat.bonusCrit=(S.chars.cutthroat.bonusCrit||0)+2;return 'The Cutthroat stops. He takes a ring from his pocket, lays it on the stone, and walks on without a word. (\u221210 Dread; Cutthroat +2% crit, permanently)'}]]},
+  ['Leave it',null,()=>{S.story=S.story||{};S.story.graveLeft=true;return 'You leave the flowers where they are.'+' You have a feeling this will matter later.'}],
+  ['Stop','cutthroat',()=>{addDread(-10);S.chars.cutthroat.bonusPts=(S.chars.cutthroat.bonusPts||0)+1;return 'The Cutthroat stops. He takes a ring from his pocket, lays it on the stone, and walks on without a word. (\u221210 Dread; Cutthroat gains a skill point)'}]]},
  {ch:2,id:'bench',t:'The Grafter\u2019s Bench',x:'Tools, twine, and a half-grafted arm that is still twitching.',c:[
   ['Take the tools',null,()=>{const it=makeItem('weapon',1,EF());S.inv.push(it);return `Among the blades: ${it.name}.`}],
   ['Burn the bench',null,()=>{addDread(-5);S.flags.huskBurn=true;return 'The bench burns quickly. Somewhere nearby, something grafted screams. (\u22125 Dread; Grafted Husks on this floor start fights Burning)'}],
@@ -1064,7 +1100,7 @@ EVENTS.push(
   ['Leave it',null,()=>'You leave the fruit to the crows.'],
   ['Bless it','priest',()=>{S.items.salve+=2;return 'The Hollow Priest prays over the fruit until its skin turns green and ordinary. It makes two good salves. (+2 healing salves)'}]]},
  {ch:2,id:'crows',t:'The Watching Crows',x:'Bone Pickers line every branch, waiting.',c:[
-  ['Throw them Coin (15)',()=>S.coin>=15,()=>{S.coin-=15;return 'They squabble over the coins and forget you.'}],
+  ['Throw them Coin (15)',()=>S.coin>=15,()=>{S.coin-=15;S.story=S.story||{};S.story.crowsFed=true;return 'They squabble over the coins, then settle on a branch and watch you go. You have a feeling this will matter later.'}],
   ['Ignore them',null,()=>{S.flags.extraPickers=true;return 'They follow you, hopping from branch to branch. (The next fight has 2 extra Bone Pickers)'}],
   ['Shoot one','archer',()=>{S.chars.archer.bonusSpd=(S.chars.archer.bonusSpd||0)+2;return 'One arrow. The rest of the flock scatters at once. The Grave Archer watches them go and seems lighter for it. (Archer +2 Speed, permanently)'}]]},
  {ch:2,id:'tree',t:'The Whispering Tree',x:'A tree with a face, whispering a list of names.',c:[
@@ -1095,11 +1131,11 @@ EVENTS.push(
   ['Look at the seal','priest',()=>{addDread(-10);S.chars.priest.bonusPts=(S.chars.priest.bonusPts||0)+1;return 'The Hollow Priest knows the seal. She stands in front of it for a long time and says nothing at all. (\u221210 Dread; Hollow Priest gains a skill point)'}]]},
  {ch:3,id:'silent',t:'The Silent Stacks',x:'The shelves swallow every sound. Even your footsteps.',c:[
   ['Shout',null,()=>{addDread(5);S.flags.slowFoes=true;return 'Your voice comes back to you a moment late, from the wrong direction. Whatever was waiting ahead is unsettled too. (+5 Dread; the next fight\u2019s enemies start Slowed)'}],
-  ['Walk quietly',null,()=>'You go on in silence.'],
+  ['Walk quietly',null,()=>{S.story=S.story||{};S.story.quiet=true;return 'You go on in silence.'+' You have a feeling this will matter later.'}],
   ['Recite names','penitent',()=>{addDread(-10);return 'The Penitent whispers their list of names, and for once the silence lets them finish. (\u221210 Dread)'}]]},
  {ch:3,id:'desk',t:'The Copyist\u2019s Desk',x:'An unfinished copy of a book lies beside the original.',c:[
   ['Finish the copy',null,()=>{S.flags.pendingFight=['tome'];S.flags.pendingLoot=true;return 'You write the last line. The original book slams shut, and keeps growing.'}],
-  ['Take the original',null,()=>{const it=makeItem(rslot(),2,EF());S.inv.push(it);return `Inside the cover, pressed flat: ${it.name} (Rare).`}],
+  ['Take the original',null,()=>{const it=makeItem(rslot(),2,EF());S.inv.push(it);S.story=S.story||{};S.story.tookOriginal=true;return `Inside the cover, pressed flat: ${it.name} (Rare).`+' You have a feeling this will matter later.'}],
   ['Burn both',null,()=>{addDread(-5);addMat('vellum',2);return 'Both burn the same way. (\u22125 Dread; +2 Scorched vellum)'}]]},
  {ch:3,id:'cards',t:'Index Cards',x:'A drawer of index cards. Each one names one of you.',c:[
   ['Read yours',null,()=>{addDread(5);S.map.revealAll=true;return 'The cards list where you have been, and where you will go. The whole floor is laid out in your head. (+5 Dread; the floor map is revealed)'}],
@@ -1119,7 +1155,7 @@ EVENTS.push(
   ['Pocket what you can','cutthroat',()=>{S.coin+=40;return 'The Cutthroat saves nothing but the gilt. (+40 Coin)'}]]},
  {ch:4,id:'registry',t:'The Town Register',x:'A ledger of everyone born here. Every name is crossed out. One line near the end is simply blank.',c:[
   ['Read it',null,()=>{addDread(10);const u=giveXp(120);return 'Hundreds of names, and you cannot keep a single one in your head once you turn the page. (+10 Dread; party +120 XP)'+(u.length?' '+u.join('. ')+'.':'')}],
-  ['Close it',null,()=>'You close the ledger. Nobody here will mind.'],
+  ['Close it',null,()=>{S.story=S.story||{};S.story.closedRegister=true;return 'You close the ledger. Nobody here will mind.'+' You have a feeling this will matter later.'}],
   ['Write in the blank line','archer',()=>{addDread(-10);S.chars.archer.bonusPts=(S.chars.archer.bonusPts||0)+1;return 'The Grave Archer takes the pen and writes something on the blank line. Nobody sees what. When they close the book, their hand is shaking. (−10 Dread; Grave Archer gains a skill point)'}]]},
  {ch:4,id:'street',t:'The Street That Moves',x:'The street behind you is not the street you walked down.',c:[
   ['Follow it',null,()=>{addDread(5);S.map.revealAll=true;return 'You let it take you where it wants. By the end you know every turn of this floor, and you would rather not. (+5 Dread; the floor map is revealed)'}],
@@ -1141,12 +1177,12 @@ EVENTS.push(
   ['Open it',null,()=>{S.flags.pendingFight=['unfinished'];S.flags.pendingLoot=true;return 'The door opens onto the same street, and something only half drawn steps through.'}],
   ['Use the key',()=>!!S.flags.key,()=>{S.flags.key=false;const it=makeItem(rslot(),3,EF());S.inv.push(it);return `The key turns. Behind the door is a cupboard, and in it: ${it.name} (Epic).`}],
   ['Hold it shut','warden',()=>{addDread(-5);S.flags.wardenFortNext=true;return 'The Warden puts his back to the door until the knocking stops. He does not move for a while after. (−5 Dread; the Warden starts the next fight Fortified)'}]]},
- {ch:4,id:'grave',t:'A Grave With No Name',x:'A small grave at the edge of the town. The stone is smooth where the name should be.',c:[
+ {ch:4,id:'nograve',t:'A Grave With No Name',x:'A small grave at the edge of the town. The stone is smooth where the name should be.',c:[
   ['Stand with it','archer',()=>{addDread(-15);S.chars.archer.bonusAtk=(S.chars.archer.bonusAtk||0)+2;return 'The Grave Archer stands at the grave a long time. Then they take one arrow from their quiver and lay it on the stone. (−15 Dread; Grave Archer +2 Attack, permanently)'}],
   ['Leave a coin',()=>S.coin>=10,()=>{S.coin-=10;addDread(-5);return 'You leave a coin on the stone. (−10 Coin, −5 Dread)'}],
   ['Dig',null,()=>{addDread(10);addMat('dust',3);return 'There is nothing in it but grey dust, all the way down. (+10 Dread; +3 Grey dust)'}]]},
  {ch:4,id:'window',t:'The Lit Window',x:'Through one lit window you can see the town as it was: a family at supper, laughing at something.',c:[
-  ['Watch',null,()=>{addDread(15);const u=giveXp(80);return 'You watch until the candle burns out. None of them ever look up. (+15 Dread; party +80 XP)'+(u.length?' '+u.join('. ')+'.':'')}],
+  ['Watch',null,()=>{addDread(15);const u=giveXp(80);S.story=S.story||{};S.story.watched=true;return 'You watch until the candle burns out. None of them ever look up. (+15 Dread; party +80 XP)'+(u.length?' '+u.join('. ')+'.':'')+' You have a feeling this will matter later.'}],
   ['Break the glass',null,()=>{S.flags.empNext=true;return 'It breaks like any glass. Inside, there is no one, and you feel strangely lighter for knowing. (The party starts the next fight Empowered)'}],
   ['Pray for them','priest',()=>{addDread(-5);actv().forEach(c=>c.hp=Math.min(maxHp(c),c.hp+Math.round(maxHp(c)*.2)));return 'The Hollow Priest prays for a family she cannot name. It helps someone. (−5 Dread; party heals 20%)'}]]},
  {ch:5,id:'proofs',t:'Galley Proofs',x:'Your story, set in type, with corrections down the margins in red.',c:[
@@ -1168,9 +1204,9 @@ EVENTS.push(
  {ch:5,id:'cast',t:'Index of Characters',x:'A list of names with page numbers. Yours are all there. So are some you don’t know yet.',c:[
   ['Turn to your pages',null,()=>{addDread(5);const u=giveXp(100);return 'You read about yourselves for a while. Some of it is even true. (+5 Dread; party +100 XP)'+(u.length?' '+u.join('. ')+'.':'')}],
   ['Tear the list out',null,()=>{addDread(-5);addMat('leaf',3);return 'It comes away easily. (−5 Dread; +3 Loose leaves)'}],
-  ['Find their own name','archer',()=>{S.chars.archer.bonusCrit=(S.chars.archer.bonusCrit||0)+2;return 'The Grave Archer’s name is there, finally, with a page number beside it. They don’t turn to it. (Archer +2% crit, permanently)'}]]},
+  ['Find their own name','archer',()=>{addDread(-10);const u=giveXp(100);return 'The Grave Archer\u2019s name is there, finally, with a page number beside it. They don\u2019t turn to it, but they stand a little straighter. (\u221210 Dread; party +100 XP)'+(u.length?' '+u.join('. ')+'.':'')}]]},
  {ch:5,id:'note',t:'A Note in the Margin',x:'In the margin, in handwriting that looks a lot like yours: Don’t trust the ending.',c:[
-  ['Keep it',null,()=>{addDread(-10);return 'You fold it into your pack. It is nice to be warned. (−10 Dread)'}],
+  ['Keep it',null,()=>{addDread(-10);S.story=S.story||{};S.story.keptNote=true;return 'You fold it into your pack. It is nice to be warned. (−10 Dread)'+' You have a feeling this will matter later.'}],
   ['Cross it out',null,()=>{addDread(5);return 'The ink of your correction is the same ink. (+5 Dread)'}]]},
  {ch:5,id:'unended',t:'A Chapter With No Ending',x:'A chapter that stops mid-sentence. The pen beside it is still wet.',c:[
   ['Write an ending',null,()=>{S.flags.pendingFight=['editor'];S.flags.pendingLoot=true;return 'You write one word. Something with a red pen comes to correct it.'}],
@@ -1185,10 +1221,12 @@ function startEvent(r){
  if(!pool.length)S.seen=S.seen.filter(id=>!chE.some(x=>x.id===id));S.seen.push(e.id);
  r.ev=e.id;S.screen='event';S.evOut=null;save();render();
 }
+const isPerm=ch=>/bonus(Pts|Atk|Spd|Crit)/.test(ch[2].toString());
+const claimed=(e,i)=>(S.claimed||[]).includes(e.id+':'+i);
 function evChoose(i){
  const r=S.map.rooms[S.map.pos],e=EVENTS.find(x=>x.id===r.ev);const ch=e.c[i];
- if(!choiceOk(ch))return;
- S.evOut=ch[2]();r.done=true;save();render();
+ if(!choiceOk(ch)||(isPerm(ch)&&claimed(e,i)))return;
+ S.evOut=ch[2]();if(isPerm(ch)){S.claimed=S.claimed||[];S.claimed.push(e.id+':'+i)}r.done=true;save();render();
 }
 function choiceOk(ch){if(!ch[1])return true;if(typeof ch[1]==='function')return ch[1]();return S.active.includes(ch[1])&&!S.chars[ch[1]].fallen}
 function evDone(){
@@ -1320,12 +1358,12 @@ function vMap(){
  if(here.type==='fight'&&!here.done)act=`<button class="btn-main" onclick="G.refight()">Fight</button>`;
  if(here.type==='elite'&&!here.done)act=`<button class="btn-main" onclick="G.refight()">Fight the elite</button>`;
  if((here.type==='treasure'||here.type==='secret')&&!here.done&&here.locked)act=S.flags.key?`<button class="btn-main" onclick="G.chest()">Use the key</button>`:`<button disabled>Locked: you need a key</button><span class="small dim" style="align-self:center">${Object.values(m.rooms).some(x=>x.key)?'There is a key somewhere on this floor.':'Keys also turn up in strange places below.'}</span>`;
- if(here.type==='shrine'&&!here.done)act=`<button onclick="G.shrine(0)">Pray (−10 Dread)</button><button onclick="G.shrine(1)">Ask for strength (this floor)</button><button onclick="G.shrine(2)">Bleed for a gift (−15% HP)</button>`;
+ if(here.type==='shrine'&&!here.done)act=`<button onclick="G.shrine(0)">Pray (−10 Dread)</button><button onclick="G.shrine(1)">Ask for strength (this floor)</button><button onclick="G.shrine(2)">${SHRINE3[S.ch||1]}</button>`;
  if(here.type==='event'&&!here.done)act=`<button class="btn-main" onclick="G.reevent()">Look closer</button>`;
  if(here.type==='camp')act=`${here.used?'':`<button class="btn-main" onclick="G.rest()">Rest (heal 50%, raise the fallen, −15 Dread)</button>`}<button onclick="G.toTown()">Return to The Margin</button>`;
  if(here.type==='stairs')act=`<button class="btn-main" onclick="G.descend()">${S.floor>=3?({1:'Climb to the bell tower',2:'Go to the heart of the orchard',3:'Enter the reading room',4:'Walk into the empty square',5:'Climb to the Author\u2019s desk'}[S.ch||1]):'Descend to floor '+(S.floor+1)}</button>`;
  const party=S.active.map(i=>S.chars[i]);
- return topBar(`${CHD[S.ch||1].name} · Floor ${S.floor}`)+`<div class="panel"><div class="map" style="grid-template-columns:repeat(${m.W},minmax(0,1fr))">${cells}</div><p class="legend">Tap a lit room next to you to move. ${ICON.camp} camp · ${ICON.stairs} stairs · ${ICON.elite} elite · ${ICON.treasure} chest · \u{1F512}\uFE0E locked chest · ${ICON.secret} hidden rooms only show when you stand next to them${S.flags.key?' · <b style="color:var(--ember)">You carry a key.</b>':''}</p></div>
+ return topBar(`${CHD[S.ch||1].name} · Floor ${S.floor}`)+`<div class="panel"><div class="map" style="grid-template-columns:repeat(${m.W},minmax(0,1fr))">${cells}</div><p class="legend">Tap a lit room next to you to move. ${ICON.camp} camp · ${ICON.stairs} stairs · ${ICON.elite} elite · ${ICON.treasure} chest · \u{1F512}\uFE0E locked chest · ${ICON.secret} hidden rooms only show when you stand next to them${S.flags.key?' · <b style="color:var(--ember)">You carry a key.</b>':''}${m.dark?' · <b style="color:var(--ember)">The lanterns are out: rooms you haven\u2019t entered show only ?</b>':''}</p></div>
  <div class="panel"><p>${esc(S.msg||(here.done?'Cleared.':''))}</p><div class="row">${act}</div></div>
  <div class="panel"><div class="grid2">${party.map(charLine).join('')}</div><button class="navbtn ${anyPts()?'ptsOn':''}" onclick="G.party('map')"><span><b>Party and bag</b><small>${anyPts()?'<span class="ptsDot">Skill points to spend</span>':'Gear, bag and skills'}</small></span><span class="arr">›</span></button><div class="qhead">Quick use · items</div><div class="qrow"><button class="quse" onclick="G.salveMap()" ${S.items.salve?'':'disabled'}><b>Salve ×${S.items.salve||0}</b><small>Heal the weakest</small></button><button class="quse" onclick="G.incenseMap()" ${S.items.incense?'':'disabled'}><b>Incense ×${S.items.incense||0}</b><small>Lower Dread</small></button><button class="quse" onclick="G.tonicMap()" ${S.items.tonic?'':'disabled'}><b>Tonic ×${S.items.tonic||0}</b><small>Mana for a caster</small></button></div></div>`;
 }
@@ -1381,7 +1419,7 @@ function vResult(){
 function vEvent(){
  const r=S.map.rooms[S.map.pos],e=EVENTS.find(x=>x.id===r.ev);
  if(S.evOut)return topBar(e.t)+`<div class="panel"><h2>${e.t}</h2><p>${esc(S.evOut)}</p><button class="btn-main" onclick="G.evDone()">Continue</button></div>`;
- return topBar(e.t)+`<div class="panel"><h2>${e.t}</h2><p style="font-family:'IM Fell English',serif;font-size:19px">${e.x}</p><div class="grid2">${e.c.map((c,i)=>{if(!choiceOk(c)&&typeof c[1]==='string')return '';return `<button onclick="G.ev(${i})" ${choiceOk(c)?'':'disabled'}><b>${c[0]}</b>${typeof c[1]==='string'?`<br><span class="small" style="color:var(--teal)">${CHARS[c[1]].name}</span>`:''}</button>`}).join('')}</div></div>`;
+ return topBar(e.t)+`<div class="panel"><h2>${e.t}</h2><p style="font-family:'IM Fell English',serif;font-size:19px">${e.x}</p><div class="grid2">${e.c.map((c,i)=>{if(!choiceOk(c)&&typeof c[1]==='string')return '';const cl=isPerm(c)&&claimed(e,i);return `<button onclick="G.ev(${i})" ${choiceOk(c)&&!cl?'':'disabled'}><b>${c[0]}</b>${typeof c[1]==='string'?`<br><span class="small" style="color:var(--teal)">${CHARS[c[1]].name}</span>`:''}${cl?'<br><span class="small dim">Already done. This moment won\u2019t come again.</span>':''}</button>`}).join('')}</div></div>`;
 }
 const STN={atk:'Attack',def:'Defense',hp:'HP',spd:'Speed',crit:'Crit'};
 function diffText(it,old){const ks=new Set([...Object.keys(it.st),...Object.keys(old?old.st:{})]);const o=[];for(const k of ks){const d=(it.st[k]||0)-((old&&old.st[k])||0);if(d)o.push(`<span style="color:${d>0?'#8fc47a':'#e07a6a'}">${d>0?'+':'−'}${Math.abs(d)} ${STN[k]}</span>`)}return o.join(', ')||'<span class="dim">no change</span>'}
