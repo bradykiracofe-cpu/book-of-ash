@@ -916,7 +916,8 @@ function genFloor(n){
  while(ends.length)rooms[ends.shift()].type=Math.random()<.5?'treasure':pick(['event','shrine']);
  const bag=[['fight',45],['treasure',12],['event',18],['shrine',10],['trap',10],['empty',5]];
  for(const x of keys)if(!rooms[x].type){let r=Math.random()*100;for(const[t,w]of bag){r-=w;if(r<=0){rooms[x].type=t;break}}if(!rooms[x].type)rooms[x].type='fight'}
- for(const x of keys){const r=rooms[x];if(r.type==='fight'&&Math.random()<.2)r.flooded=true;if(r.type==='treasure'&&Math.random()<.3)r.locked=true}
+ for(const x of keys){const r=rooms[x];if(r.type==='fight'&&Math.random()<.2)r.flooded=true}
+  {const tr=keys.filter(x=>rooms[x].type==='treasure');if(tr.length>=2&&Math.random()<.6){rooms[pick(tr)].locked=true;const cand=keys.filter(x=>['fight','empty','treasure'].includes(rooms[x].type)&&!rooms[x].locked);if(cand.length)rooms[pick(cand)].key=true;else for(const x of tr)rooms[x].locked=false}}
  return {n,W,H,rooms,pos:k(sx,sy),dark:false};
 }
 const adjKeys=(m,key)=>{const r=m.rooms[key];return DIRS.map(([a,b])=>(r.x+a)+','+(r.y+b)).filter(x=>m.rooms[x])};
@@ -950,15 +951,15 @@ function arrive(r){
   case 'shrine':S.msg=CHD[S.ch].shrine;break;
   case 'camp':S.msg=CHD[S.ch].camp;break;
   case 'stairs':S.msg=S.floor>=3?CHD[S.ch].stairs3:'The way leads further down.';break;
-  case 'empty':r.done=true;S.msg=pick(CHD[S.ch].empty);break;
+  case 'empty':r.done=true;S.msg=pick(CHD[S.ch].empty);if(r.key){r.key=false;S.flags.key=true;S.msg+=' On the floor lies a small iron key. (Gained a key)'}break;
  }
  save();render();
 }
 function openChest(r){
- if(r.locked&&!S.flags.key){S.msg='A locked chest, its lid swollen shut. You need a key.';return}
+ if(r.locked&&!S.flags.key){S.msg='A locked chest, its lid swollen shut. You need a key.'+(Object.values(S.map.rooms).some(x=>x.key)?' One is somewhere on this floor.':'');return}
  let rank=Math.random()<.3?1:0;if(r.locked){S.flags.key=false;rank=Math.random()<.2?3:2}if(r.type==='secret')rank=Math.random()<.25?3:2;
  const it=(r.type==='secret'&&maybeUnique(.35,'find'))||makeItem(rslot(),rank,EF());S.inv.push(it);const c=R(8,20);S.coin+=c;r.done=true;addMat('scrap',R(2,4));addMat(CHMAT[S.ch||1],r.type==='secret'?3:1);
- S.msg=`${r.locked?'The key turns. ':''}Inside: ${it.name} (${RANK[it.rank]}) and ${c} Coin.`;
+ S.msg=`${r.locked?'The key turns. ':''}Inside: ${it.name} (${RANK[it.rank]}) and ${c} Coin.`;if(r.key){r.key=false;S.flags.key=true;S.msg+=' Tucked under the lining: a small iron key. (Gained a key)'}
 }
 function shrine(ch){
  const r=S.map.rooms[S.map.pos];if(r.done)return;r.done=true;
@@ -1311,20 +1312,20 @@ function vMap(){
  let cells='';
  for(let y=0;y<m.H;y++)for(let x=0;x<m.W;x++){const key=x+','+y,r=m.rooms[key];
   if(!r||!shown.has(key)||(r.type==='secret'&&!r.vis&&!r.revealed&&!m.revealAll&&!adj.includes(key))){cells+=`<div class="cell"></div>`;continue}
-  const known=r.vis||!m.dark,ic=r.done&&r.type!=='camp'&&r.type!=='stairs'&&r.type!=='entrance'?ICON.empty:known?ICON[r.type]:'?';
+  const known=r.vis||!m.dark,lockd=r.locked&&!r.done&&r.vis,ic=r.done&&r.type!=='camp'&&r.type!=='stairs'&&r.type!=='entrance'?ICON.empty:lockd?'\u{1F512}\uFE0E':known?ICON[r.type]:'?';
   const cls=['cell','room',r.vis?'vis':'',key===m.pos?'here':'',adj.includes(key)?'adj':''].join(' ');
-  cells+=`<button class="${cls}" ${adj.includes(key)?`onclick="G.move('${key}')"`:'disabled style="opacity:1"'} aria-label="${known?LABEL[r.type]:'Unknown'}">${ic}<span class="lab">${key===m.pos?'You':r.done&&!['camp','stairs','entrance'].includes(r.type)?'':known?LABEL[r.type]:''}</span></button>`;
+  cells+=`<button class="${cls}" ${adj.includes(key)?`onclick="G.move('${key}')"`:'disabled style="opacity:1"'} aria-label="${known?LABEL[r.type]:'Unknown'}">${ic}<span class="lab">${key===m.pos?'You':r.done&&!['camp','stairs','entrance'].includes(r.type)?'':lockd?'Locked':known?LABEL[r.type]:''}</span></button>`;
  }
  let act='';
  if(here.type==='fight'&&!here.done)act=`<button class="btn-main" onclick="G.refight()">Fight</button>`;
  if(here.type==='elite'&&!here.done)act=`<button class="btn-main" onclick="G.refight()">Fight the elite</button>`;
- if((here.type==='treasure'||here.type==='secret')&&!here.done&&here.locked&&S.flags.key)act=`<button class="btn-main" onclick="G.chest()">Use the key</button>`;
+ if((here.type==='treasure'||here.type==='secret')&&!here.done&&here.locked)act=S.flags.key?`<button class="btn-main" onclick="G.chest()">Use the key</button>`:`<button disabled>Locked: you need a key</button><span class="small dim" style="align-self:center">${Object.values(m.rooms).some(x=>x.key)?'There is a key somewhere on this floor.':'Keys also turn up in strange places below.'}</span>`;
  if(here.type==='shrine'&&!here.done)act=`<button onclick="G.shrine(0)">Pray (−10 Dread)</button><button onclick="G.shrine(1)">Ask for strength (this floor)</button><button onclick="G.shrine(2)">Bleed for a gift (−15% HP)</button>`;
  if(here.type==='event'&&!here.done)act=`<button class="btn-main" onclick="G.reevent()">Look closer</button>`;
  if(here.type==='camp')act=`${here.used?'':`<button class="btn-main" onclick="G.rest()">Rest (heal 50%, raise the fallen, −15 Dread)</button>`}<button onclick="G.toTown()">Return to The Margin</button>`;
  if(here.type==='stairs')act=`<button class="btn-main" onclick="G.descend()">${S.floor>=3?({1:'Climb to the bell tower',2:'Go to the heart of the orchard',3:'Enter the reading room',4:'Walk into the empty square',5:'Climb to the Author\u2019s desk'}[S.ch||1]):'Descend to floor '+(S.floor+1)}</button>`;
  const party=S.active.map(i=>S.chars[i]);
- return topBar(`${CHD[S.ch||1].name} · Floor ${S.floor}`)+`<div class="panel"><div class="map" style="grid-template-columns:repeat(${m.W},minmax(0,1fr))">${cells}</div><p class="legend">Tap a lit room next to you to move. ${ICON.camp} camp · ${ICON.stairs} stairs · ${ICON.elite} elite · ${ICON.treasure} chest · ${ICON.secret} hidden rooms only show when you stand next to them</p></div>
+ return topBar(`${CHD[S.ch||1].name} · Floor ${S.floor}`)+`<div class="panel"><div class="map" style="grid-template-columns:repeat(${m.W},minmax(0,1fr))">${cells}</div><p class="legend">Tap a lit room next to you to move. ${ICON.camp} camp · ${ICON.stairs} stairs · ${ICON.elite} elite · ${ICON.treasure} chest · \u{1F512}\uFE0E locked chest · ${ICON.secret} hidden rooms only show when you stand next to them${S.flags.key?' · <b style="color:var(--ember)">You carry a key.</b>':''}</p></div>
  <div class="panel"><p>${esc(S.msg||(here.done?'Cleared.':''))}</p><div class="row">${act}</div></div>
  <div class="panel"><div class="grid2">${party.map(charLine).join('')}</div><button class="navbtn ${anyPts()?'ptsOn':''}" onclick="G.party('map')"><span><b>Party and bag</b><small>${anyPts()?'<span class="ptsDot">Skill points to spend</span>':'Gear, bag and skills'}</small></span><span class="arr">›</span></button><div class="qhead">Quick use · items</div><div class="qrow"><button class="quse" onclick="G.salveMap()" ${S.items.salve?'':'disabled'}><b>Salve ×${S.items.salve||0}</b><small>Heal the weakest</small></button><button class="quse" onclick="G.incenseMap()" ${S.items.incense?'':'disabled'}><b>Incense ×${S.items.incense||0}</b><small>Lower Dread</small></button><button class="quse" onclick="G.tonicMap()" ${S.items.tonic?'':'disabled'}><b>Tonic ×${S.items.tonic||0}</b><small>Mana for a caster</small></button></div></div>`;
 }
@@ -1441,7 +1442,7 @@ const G=window.G={fast:false,
  boss:bossFight,backMap(){S.screen='map';render()},
  afterResult(){const r=C.result,o=C.opt;C=null;if(S.mode&&S.mode.perma&&ORDER.every(id=>S.chars[id].dead)){S.screen='town';S.tab='gameover';save();return render()}if(!r.win){S.screen='town';S.tab='main';S.msg='You wake by the Hearth, aching. The dark waits.';save();return render()}
   if(o.boss){S.beaten=S.beaten||{};S.beaten[S.ch]=true;S.lastCh=S.ch;if(S.ch===1)S.bossBeaten=true;if(S.ch===2)S.herb=true;if(S.ch===3)S.scribe=true;if(S.ch===4)S.nameless=true;const pg=CHD[S.ch].page;if(pg&&!S.pages.includes(pg))S.pages.push(pg);S.setDown=[];S.screen='chapter';save();return render()}
-  if(o.room)o.room.done=true;S.screen='map';S.msg=o.elite?CHD[S.ch||1].eliteGone:'The room falls quiet.';save();render()},
+  if(o.room)o.room.done=true;S.screen='map';S.msg=o.elite?CHD[S.ch||1].eliteGone:'The room falls quiet.';if(o.room&&o.room.key){o.room.key=false;S.flags.key=true;S.msg+=' One of them was carrying a small iron key. (Gained a key)'}save();render()},
  state:()=>S,combat:()=>C
 };
 render();
